@@ -702,7 +702,7 @@ Pass numbers as strings, as `OrderClosedException` does, because message formatt
 
 ### 9.3 Exceptions with a declared status
 
-If you don't need your own code, these become Problem Details bodies with their declared status and
+These become Problem Details bodies with their declared status and, unless they carry a code of their own,
 `code=ERROR_RESPONSE`:
 
 - `ResponseStatusException`
@@ -713,9 +713,10 @@ If you don't need your own code, these become Problem Details bodies with their 
 - exceptions annotated with `@ResponseStatus`, directly or on a superclass, even when another exception
   wraps them. The annotation's `reason` becomes `detail`, and is resolved as a message code if one matches.
 
-An `ErrorResponseException` with its own `code` is also how another library can give its errors stable
-codes without depending on this one, as long as it answers with its own `ErrorResponse`. Such an
-exception is logged by its status: `WARN` for 4xx, and `ERROR` with the stack trace for 5xx.
+Because the `code` is kept, another library can give its errors stable codes without depending on this
+one: its exceptions only need to be `ErrorResponseException`s with a `code` on their body. Such an
+exception is logged by its status: `WARN` for 4xx, and `ERROR` with the stack trace for 5xx. Give it a
+`type` too when it has a `title` of its own, as described in [Handling a single exception](#91-handling-a-single-exception):
 
 ```java
 public class OrderLockedException extends ErrorResponseException {
@@ -723,6 +724,7 @@ public class OrderLockedException extends ErrorResponseException {
         // Detail from error.order-locked.detail; the title comes from getTitleMessageCode().
         super(HttpStatus.CONFLICT, ProblemDetail.forStatus(HttpStatus.CONFLICT), null,
                 "error.order-locked.detail", new Object[]{orderId});
+        getBody().setType(URI.create("https://api.example.com/problems/order-locked"));
         getBody().setProperty("code", "ORDER_LOCKED");
         getHeaders().set(HttpHeaders.RETRY_AFTER, "5");
     }
