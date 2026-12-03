@@ -349,7 +349,7 @@ a missing one and for a row that others still reference.
 | Path variable declared but absent from the mapping                                                                | `MissingPathVariableException`                                                    | `MISSING_PATH_VARIABLE`       | 500    | none                                   |
 | No converter for a property type                                                                                  | `ConversionNotSupportedException`                                                 | `CONVERSION_NOT_SUPPORTED`    | 500    | none                                   |
 | Response body could not be serialised                                                                             | `HttpMessageNotWritableException`                                                 | `MESSAGE_NOT_WRITABLE`        | 500    | none                                   |
-| Exception with a declared status (see [Exceptions with a declared status](#93-exceptions-with-a-declared-status)) | `ResponseStatusException`, `ErrorResponseException`, `@ResponseStatus` exceptions | `ERROR_RESPONSE`              | varies | none                                   |
+| Exception with a declared status (see [Exceptions with a declared status](#93-exceptions-with-a-declared-status)) | `ResponseStatusException`, `ErrorResponseException`, `@ResponseStatus` exceptions | `ERROR_RESPONSE`, or its own  | varies | none                                   |
 | Any other exception                                                                                               | `Exception`                                                                       | `INTERNAL_SERVER_ERROR`       | 500    | none                                   |
 
 Spring MVC errors keep Spring's own status, `title` and `detail`, with two exceptions:
@@ -706,10 +706,33 @@ If you don't need your own code, these become Problem Details bodies with their 
 `code=ERROR_RESPONSE`:
 
 - `ResponseStatusException`
-- `ErrorResponseException` and its subclasses. A `code` you set on one is replaced by `ERROR_RESPONSE`, but
-  a `type` you set is kept.
+- `ErrorResponseException` and its subclasses, and any other exception that implements `ErrorResponse`. Its
+  status, headers and body are kept: a `code` or `type` you set on the body is kept too, and only a body
+  without a `code` gets `ERROR_RESPONSE`. Title and detail are resolved from your message bundle through
+  the exception's message codes, as Spring does.
 - exceptions annotated with `@ResponseStatus`, directly or on a superclass, even when another exception
   wraps them. The annotation's `reason` becomes `detail`, and is resolved as a message code if one matches.
+
+An `ErrorResponseException` with its own `code` is also how another library can give its errors stable
+codes without depending on this one, as long as it answers with its own `ErrorResponse`. Such an
+exception is logged by its status: `WARN` for 4xx, and `ERROR` with the stack trace for 5xx.
+
+```java
+public class OrderLockedException extends ErrorResponseException {
+    public OrderLockedException(String orderId) {
+        // Detail from error.order-locked.detail; the title comes from getTitleMessageCode().
+        super(HttpStatus.CONFLICT, ProblemDetail.forStatus(HttpStatus.CONFLICT), null,
+                "error.order-locked.detail", new Object[]{orderId});
+        getBody().setProperty("code", "ORDER_LOCKED");
+        getHeaders().set(HttpHeaders.RETRY_AFTER, "5");
+    }
+
+    @Override
+    public String getTitleMessageCode() {
+        return "error.order-locked.title";
+    }
+}
+```
 
 ### 9.4 Precedence over this library
 
@@ -910,6 +933,6 @@ the trace ID, except for `REQUEST_TIMEOUT`, which you can retry later.
 
 **API-specific errors.** The status and meaning depend on the endpoint, so see its documentation.
 
-| Situation                              | `code`           | Status | Extra fields |
-|----------------------------------------|------------------|--------|--------------|
-| An error raised by the API's own logic | `ERROR_RESPONSE` | varies | none         |
+| Situation                              | `code`                                        | Status | Extra fields |
+|----------------------------------------|-----------------------------------------------|--------|--------------|
+| An error raised by the API's own logic | `ERROR_RESPONSE`, or a code the API documents | varies | none         |

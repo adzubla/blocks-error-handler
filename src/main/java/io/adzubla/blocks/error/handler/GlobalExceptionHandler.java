@@ -16,6 +16,7 @@ import org.springframework.http.converter.HttpMessageNotWritableException;
 import org.springframework.util.ClassUtils;
 import org.springframework.util.StringUtils;
 import org.springframework.validation.method.MethodValidationException;
+import org.springframework.web.ErrorResponse;
 import org.springframework.web.ErrorResponseException;
 import org.springframework.web.HttpMediaTypeNotAcceptableException;
 import org.springframework.web.HttpMediaTypeNotSupportedException;
@@ -58,9 +59,16 @@ import java.util.stream.Stream;
  * instead of Spring's default 400. A {@link MultipartException} is answered with 400
  * {@code MALFORMED_MULTIPART_REQUEST}.
  *
+ * <p>An {@link ErrorResponse}, such as an {@link ErrorResponseException}, keeps its status, headers
+ * and body. A {@code code} already set on its body is kept; without one it gets
+ * {@code code=ERROR_RESPONSE}. This lets another library answer with its own codes without knowing
+ * about this one.
+ *
  * <p>A final {@code @ExceptionHandler(Exception.class)} catch-all returns 500
  * {@code INTERNAL_SERVER_ERROR} and logs the stack trace at {@code ERROR} level, except for:
  * <ul>
+ *   <li>Exceptions that implement {@link ErrorResponse} without extending
+ *       {@link ErrorResponseException} are answered like an {@code ErrorResponseException}.
  *   <li>Exceptions annotated with {@link ResponseStatus @ResponseStatus} (directly or on a
  *       superclass, or wrapped in another exception) keep their declared status and reason, with
  *       {@code code=ERROR_RESPONSE} —
@@ -224,7 +232,7 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     }
 
     @ExceptionHandler(Exception.class)
-    public ResponseEntity<ProblemDetail> handleUnexpected(Exception ex) throws Exception {
+    public ResponseEntity<ProblemDetail> handleUnexpected(Exception ex, WebRequest request) throws Exception {
         // Both lookups walk the cause chain, as Spring Security's ExceptionTranslationFilter and
         // Spring's ResponseStatusExceptionResolver do: the exception that matters is often wrapped.
         var chain = Causes.chain(ex);
@@ -234,6 +242,9 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
                     throw ex;
                 }
             }
+        }
+        if (ex instanceof ErrorResponse errorResponse) {
+            return handleErrorResponse(ex, errorResponse, request);
         }
         for (var cause : chain) {
             var responseStatus = AnnotatedElementUtils.findMergedAnnotation(cause.getClass(), ResponseStatus.class);
@@ -247,6 +258,15 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         problem.setTitle(messages.get("error.internal.title"));
         problem.setProperty("code", ErrorCode.INTERNAL_SERVER_ERROR.name());
         return ResponseEntity.internalServerError().body(problem);
+    }
+
+    // ResponseEntityExceptionHandler only claims ErrorResponseException; an exception that implements
+    // ErrorResponse itself is answered the same way.
+    @SuppressWarnings("unchecked")
+    private ResponseEntity<ProblemDetail> handleErrorResponse(Exception ex, ErrorResponse errorResponse,
+                                                              WebRequest request) {
+        var result = handleExceptionInternal(ex, null, errorResponse.getHeaders(), errorResponse.getStatusCode(), request);
+        return (ResponseEntity<ProblemDetail>) (ResponseEntity<?>) result;
     }
 
     private ResponseEntity<ProblemDetail> handleAnnotatedStatus(Exception ex, ResponseStatus responseStatus) {
@@ -336,8 +356,11 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         if (ex instanceof MethodValidationException) {
             return ErrorCode.METHOD_VALIDATION_ERROR.name();
         }
-        if (ex instanceof ErrorResponseException) {
-            return ErrorCode.ERROR_RESPONSE.name();
+        if (ex instanceof ErrorResponse errorResponse) {
+            // A code set by the exception itself, e.g. by another library, is kept.
+            var properties = errorResponse.getBody().getProperties();
+            return properties != null && properties.get("code") instanceof String code && StringUtils.hasText(code)
+                    ? code : ErrorCode.ERROR_RESPONSE.name();
         }
         return ErrorCode.INTERNAL_SERVER_ERROR.name();
     }

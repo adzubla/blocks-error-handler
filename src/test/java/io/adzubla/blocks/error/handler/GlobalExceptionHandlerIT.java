@@ -10,11 +10,16 @@ import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.HttpStatusCode;
+import org.springframework.http.ProblemDetail;
 import org.springframework.http.MediaType;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.web.ErrorResponse;
+import org.springframework.web.ErrorResponseException;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import java.util.UUID;
@@ -24,6 +29,9 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.net.URI;
 
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -206,6 +214,67 @@ class GlobalExceptionHandlerIT {
     }
 
     @Test
+    void errorResponseWithItsOwnCode_keepsCodeStatusHeadersAndType() throws Exception {
+        mvc.perform(post("/test/global/locked"))
+                .andDo(print())
+                .andExpect(status().isConflict())
+                .andExpect(header().string("X-Lock-Reason", "in_progress"))
+                .andExpect(header().string("Retry-After", "1"))
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.code").value("WIDGET_LOCKED"))
+                .andExpect(jsonPath("$.type").value("urn:problem-type:widget-locked"))
+                .andExpect(jsonPath("$.title").value("Widget locked"))
+                .andExpect(jsonPath("$.detail").value("Widget 42 is locked"))
+                .andExpect(jsonPath("$.traceId").isString());
+    }
+
+    @Test
+    void errorResponseWithItsOwnCode_resolvesMessagesByLocale() throws Exception {
+        mvc.perform(post("/test/global/locked").header("Accept-Language", "pt-BR"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("WIDGET_LOCKED"))
+                .andExpect(jsonPath("$.title").value("Widget bloqueado"))
+                .andExpect(jsonPath("$.detail").value("O widget 42 está bloqueado"));
+    }
+
+    @Test
+    void errorResponseWithItsOwnCode_5xxKeepsCode() throws Exception {
+        mvc.perform(post("/test/global/store-down"))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(header().string("X-Lock-Reason", "store_unavailable"))
+                .andExpect(jsonPath("$.code").value("WIDGET_STORE_UNAVAILABLE"));
+    }
+
+    @Test
+    void errorResponseWithoutCode_getsErrorResponse() throws Exception {
+        mvc.perform(post("/test/global/error-response"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("ERROR_RESPONSE"))
+                .andExpect(jsonPath("$.type").doesNotExist())
+                .andExpect(jsonPath("$.title").value("Conflict"));
+    }
+
+    @Test
+    void responseStatusException_getsErrorResponse() throws Exception {
+        mvc.perform(post("/test/global/response-status"))
+                .andExpect(status().isGone())
+                .andExpect(jsonPath("$.code").value("ERROR_RESPONSE"))
+                .andExpect(jsonPath("$.detail").value("Widget retired"));
+    }
+
+    @Test
+    void exceptionImplementingErrorResponse_isAnsweredLikeErrorResponseException() throws Exception {
+        mvc.perform(post("/test/global/error-response-interface"))
+                .andDo(print())
+                .andExpect(status().isTooManyRequests())
+                .andExpect(header().string("Retry-After", "5"))
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.code").value("WIDGET_THROTTLED"))
+                .andExpect(jsonPath("$.detail").value("Slow down"))
+                .andExpect(jsonPath("$.traceId").isString());
+    }
+
+    @Test
     void wrappedAccessDenied_isRethrownForSpringSecurity() {
         assertThatThrownBy(() -> mvc.perform(post("/test/global/access-denied-wrapped")))
                 .isInstanceOf(ServletException.class)
@@ -328,6 +397,31 @@ class GlobalExceptionHandlerIT {
             throw new SpecificConflictException();
         }
 
+        @PostMapping("/locked")
+        void locked() {
+            throw new WidgetLockedException(HttpStatus.CONFLICT, "WIDGET_LOCKED", "in_progress");
+        }
+
+        @PostMapping("/store-down")
+        void storeDown() {
+            throw new WidgetLockedException(HttpStatus.SERVICE_UNAVAILABLE, "WIDGET_STORE_UNAVAILABLE", "store_unavailable");
+        }
+
+        @PostMapping("/error-response")
+        void errorResponse() {
+            throw new ErrorResponseException(HttpStatus.CONFLICT);
+        }
+
+        @PostMapping("/response-status")
+        void responseStatus() {
+            throw new ResponseStatusException(HttpStatus.GONE, "Widget retired");
+        }
+
+        @PostMapping("/error-response-interface")
+        void errorResponseInterface() {
+            throw new WidgetThrottledException();
+        }
+
         @PostMapping("/access-denied")
         void accessDenied() {
             throw new AccessDeniedException("denied");
@@ -349,5 +443,49 @@ class GlobalExceptionHandlerIT {
     }
 
     static class SpecificConflictException extends ConflictException {
+    }
+
+    // How another library answers with its own code, type, headers and translated messages.
+    static class WidgetLockedException extends ErrorResponseException {
+        WidgetLockedException(HttpStatus status, String code, String reason) {
+            super(status, ProblemDetail.forStatus(status), null, "test.widget-locked.detail", new Object[]{"42"});
+            getBody().setType(URI.create("urn:problem-type:widget-locked"));
+            getBody().setProperty("code", code);
+            getHeaders().set("X-Lock-Reason", reason);
+            if (status == HttpStatus.CONFLICT) {
+                getHeaders().set(HttpHeaders.RETRY_AFTER, "1");
+            }
+        }
+
+        @Override
+        public String getTitleMessageCode() {
+            return "test.widget-locked.title";
+        }
+    }
+
+    // Implements ErrorResponse without extending ErrorResponseException.
+    static class WidgetThrottledException extends RuntimeException implements ErrorResponse {
+        private final ProblemDetail body = ProblemDetail.forStatusAndDetail(HttpStatus.TOO_MANY_REQUESTS, "Slow down");
+
+        WidgetThrottledException() {
+            body.setProperty("code", "WIDGET_THROTTLED");
+        }
+
+        @Override
+        public HttpStatusCode getStatusCode() {
+            return HttpStatus.TOO_MANY_REQUESTS;
+        }
+
+        @Override
+        public HttpHeaders getHeaders() {
+            var headers = new HttpHeaders();
+            headers.set(HttpHeaders.RETRY_AFTER, "5");
+            return headers;
+        }
+
+        @Override
+        public ProblemDetail getBody() {
+            return body;
+        }
     }
 }
