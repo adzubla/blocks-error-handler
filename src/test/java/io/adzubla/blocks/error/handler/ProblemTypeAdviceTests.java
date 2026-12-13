@@ -56,6 +56,40 @@ class ProblemTypeAdviceTests {
     }
 
     @Test
+    void defaultPrefixOfATypeAlreadySetFollowsTheBaseUri() {
+        var properties = new ProblemTypeProperties();
+        properties.setBaseUri("https://api.example.com/problems/");
+        var problem = problem("IDEMPOTENCY_COLLISION");
+        problem.setType(URI.create("urn:problem-type:idempotency-collision"));
+        apply(properties, problem);
+        assertThat(problem.getType()).isEqualTo(URI.create("https://api.example.com/problems/idempotency-collision"));
+    }
+
+    @Test
+    void defaultPrefixOfATypeAlreadySetIsKeptWithTheDefaultBaseUri() {
+        var problem = problem("IDEMPOTENCY_COLLISION");
+        var type = URI.create("urn:problem-type:idempotency-collision");
+        problem.setType(type);
+        apply(new ProblemTypeProperties(), problem);
+        assertThat(problem.getType()).isEqualTo(type);
+    }
+
+    @Test
+    void emptyBaseUriRemovesATypeWithTheDefaultPrefixOnly() {
+        var properties = new ProblemTypeProperties();
+        properties.setBaseUri("");
+        var defaultPrefix = problem("IDEMPOTENCY_COLLISION");
+        defaultPrefix.setType(URI.create("urn:problem-type:idempotency-collision"));
+        apply(properties, defaultPrefix);
+        assertThat(defaultPrefix.getType()).isIn(null, BLANK);
+
+        var own = problem("OUT_OF_STOCK");
+        own.setType(URI.create("https://example.com/problems/out-of-stock"));
+        apply(properties, own);
+        assertThat(own.getType()).isEqualTo(URI.create("https://example.com/problems/out-of-stock"));
+    }
+
+    @Test
     void codeOfTheApplicationIsLeftAlone() {
         var problem = problem("OUT_OF_STOCK");
         apply(new ProblemTypeProperties(), problem);

@@ -124,7 +124,11 @@ blocks.error.problem-type.base-uri=https://api.example.com/problems/
 [Exceptions with a declared status](#93-exceptions-with-a-declared-status)). Without a `type`, RFC 9457
 reads it as `about:blank`, and `title` is the HTTP status text.
 
-An empty base removes `type` from every response, but not the library's own titles, such as
+The exception is a `type` that starts with the default base, `urn:problem-type:`. It follows the setting like
+the library's own: the configured base replaces that prefix, so another library's
+`urn:problem-type:idempotency-collision` becomes `https://api.example.com/problems/idempotency-collision`.
+
+An empty base removes every `type` that the library sets or that starts with `urn:problem-type:`, but not the library's own titles, such as
 `Validation failed`. RFC 9457 expects the HTTP status text as the title of `about:blank`, so leave the base
 set unless your clients can't handle `type`.
 
@@ -712,7 +716,8 @@ These become Problem Details bodies with their declared status and, unless they 
 
 - `ResponseStatusException`
 - `ErrorResponseException` and its subclasses, and any other exception that implements `ErrorResponse`. Its
-  status, headers and body are kept: a `code` or `type` you set on the body is kept too, and only a body
+  status, headers and body are kept: a `code` or `type` you set on the body is kept too (except a `type`
+  starting with `urn:problem-type:`, which follows the [base URI](#31-response-format)), and only a body
   without a `code` gets `ERROR_RESPONSE`. Title and detail are resolved from your message bundle through
   the exception's message codes, as Spring does.
 - exceptions annotated with `@ResponseStatus`, directly or on a superclass, even when another exception
@@ -721,7 +726,8 @@ These become Problem Details bodies with their declared status and, unless they 
 Because the `code` is kept, another library can give its errors stable codes without depending on this
 one: its exceptions only need to be `ErrorResponseException`s with a `code` on their body. Such an
 exception is logged by its status: `WARN` for 4xx, and `ERROR` with the stack trace for 5xx. Give it a
-`type` too when it has a `title` of its own, as described in [Handling a single exception](#91-handling-a-single-exception):
+`type` too when it has a `title` of its own, as described in [Handling a single exception](#91-handling-a-single-exception).
+A library should start it with `urn:problem-type:`, so that it follows the application's base URI:
 
 ```java
 public class OrderLockedException extends ErrorResponseException {

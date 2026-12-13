@@ -27,8 +27,12 @@ import java.util.stream.Collectors;
  * should be the HTTP status phrase; the library's own titles, such as "Validation failed", need a
  * {@code type} of their own.
  *
- * <p>A {@code type} already set, for example on an {@code ErrorResponseException}, is kept. So is
- * {@code about:blank} for {@link ErrorCode#ERROR_RESPONSE}: that code only says that the application
+ * <p>A {@code type} already set, for example on an {@code ErrorResponseException}, is kept, unless it
+ * starts with the default base URI, {@code urn:problem-type:}. That prefix is then replaced by the
+ * configured base URI, or the {@code type} removed when the base is empty, so another library can use
+ * the default prefix and follow the application's setting without depending on this one.
+ *
+ * <p>{@code about:blank} is kept for {@link ErrorCode#ERROR_RESPONSE}: that code only says that the application
  * declared the status, and its {@code title} is the status phrase.
  */
 @RestControllerAdvice
@@ -36,11 +40,12 @@ public class ProblemTypeAdvice implements ResponseBodyAdvice<Object> {
 
     private static final URI BLANK = URI.create("about:blank");
 
+    private final String baseUri;
     private final Map<String, URI> types;
 
     public ProblemTypeAdvice(ProblemTypeProperties properties) {
-        var baseUri = properties.getBaseUri();
-        this.types = !StringUtils.hasText(baseUri) ? Map.of() : Arrays.stream(ErrorCode.values())
+        this.baseUri = StringUtils.hasText(properties.getBaseUri()) ? properties.getBaseUri() : "";
+        this.types = baseUri.isEmpty() ? Map.of() : Arrays.stream(ErrorCode.values())
                 .filter(code -> code != ErrorCode.ERROR_RESPONSE)
                 .collect(Collectors.toUnmodifiableMap(ErrorCode::name,
                         code -> URI.create(baseUri + code.name().toLowerCase(Locale.ROOT).replace('_', '-'))));
@@ -55,13 +60,30 @@ public class ProblemTypeAdvice implements ResponseBodyAdvice<Object> {
     public Object beforeBodyWrite(Object body, MethodParameter returnType, MediaType selectedContentType,
                                   Class<? extends HttpMessageConverter<?>> selectedConverterType,
                                   ServerHttpRequest request, ServerHttpResponse response) {
-        if (body instanceof ProblemDetail pd && (pd.getType() == null || BLANK.equals(pd.getType()))
-                && pd.getProperties() != null && pd.getProperties().get("code") instanceof String code) {
+        if (body instanceof ProblemDetail pd) {
+            if (pd.getType() == null || BLANK.equals(pd.getType())) {
+                setTypeOfCode(pd);
+            } else {
+                rebaseDefaultType(pd);
+            }
+        }
+        return body;
+    }
+
+    private void setTypeOfCode(ProblemDetail pd) {
+        if (pd.getProperties() != null && pd.getProperties().get("code") instanceof String code) {
             var type = types.get(code);
             if (type != null) {
                 pd.setType(type);
             }
         }
-        return body;
+    }
+
+    private void rebaseDefaultType(ProblemDetail pd) {
+        var type = pd.getType().toString();
+        if (type.startsWith(ProblemTypeProperties.DEFAULT_BASE_URI)) {
+            pd.setType(baseUri.isEmpty() ? null
+                    : URI.create(baseUri + type.substring(ProblemTypeProperties.DEFAULT_BASE_URI.length())));
+        }
     }
 }
