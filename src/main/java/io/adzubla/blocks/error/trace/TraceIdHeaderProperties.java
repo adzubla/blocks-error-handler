@@ -12,18 +12,31 @@ import java.util.Set;
 public class TraceIdHeaderProperties {
 
     /**
-     * Whether to add the X-Trace-Id response header only to error responses (HTTP status 400 and
+     * Name of the response header that carries the trace ID.
+     */
+    private String name = "X-Trace-Id";
+
+    /**
+     * Whether to add the trace ID response header only to error responses (HTTP status 400 and
      * above) instead of to every response.
      */
     private boolean errorOnly = false;
 
     /**
-     * HTTP statuses whose responses do not get the X-Trace-Id header. Defaults to 401 and 403, so
+     * HTTP statuses whose responses do not get the trace ID header. Defaults to 401 and 403, so
      * the responses produced by Spring Security's authentication and authorization failures don't
      * expose a trace ID to callers that are not (or not sufficiently) authenticated. Set it empty
      * to add the header regardless of status.
      */
     private Set<Integer> excludeStatuses = new LinkedHashSet<>(Set.of(401, 403));
+
+    public String getName() {
+        return name;
+    }
+
+    public void setName(String name) {
+        this.name = name;
+    }
 
     public Set<Integer> getExcludeStatuses() {
         return excludeStatuses;

@@ -10,14 +10,17 @@ import jakarta.servlet.http.HttpServletResponseWrapper;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
+import org.springframework.util.Assert;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
 import java.io.PrintWriter;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 /**
- * Servlet filter that adds an {@value #HEADER_NAME} response header to HTTP responses.
+ * Servlet filter that adds the trace ID to HTTP responses, in the header named by
+ * {@link TraceIdHeaderProperties#getName()} ({@code X-Trace-Id} by default).
  *
  * <p>The filter runs at {@link #ORDER}, immediately after {@code ServerHttpObservationFilter}
  * ({@code HIGHEST_PRECEDENCE + 1}), which starts the Brave/OTel span, so
@@ -50,14 +53,19 @@ public class TraceIdResponseHeaderFilter extends OncePerRequestFilter {
     /** Right after {@code ServerHttpObservationFilter}, which runs at {@code HIGHEST_PRECEDENCE + 1}. */
     public static final int ORDER = Ordered.HIGHEST_PRECEDENCE + 2;
 
-    static final String HEADER_NAME = "X-Trace-Id";
+    // The characters RFC 9110 allows in a header name.
+    private static final Pattern VALID_HEADER_NAME = Pattern.compile("[!#$%&'*+.^_`|~0-9A-Za-z-]+");
 
     private final ObjectProvider<Tracer> tracerProvider;
+    private final String headerName;
     private final boolean errorOnly;
     private final Set<Integer> excludedStatuses;
 
     public TraceIdResponseHeaderFilter(ObjectProvider<Tracer> tracerProvider, TraceIdHeaderProperties properties) {
+        Assert.isTrue(properties.getName() != null && VALID_HEADER_NAME.matcher(properties.getName()).matches(),
+                () -> "blocks.error.trace.header.name is not a valid header name: '" + properties.getName() + "'");
         this.tracerProvider = tracerProvider;
+        this.headerName = properties.getName();
         this.errorOnly = properties.isErrorOnly();
         this.excludedStatuses = Set.copyOf(properties.getExcludeStatuses());
     }
@@ -184,7 +192,7 @@ public class TraceIdResponseHeaderFilter extends OncePerRequestFilter {
 
         void addIfApplicable(int status) {
             if (!added && !isCommitted() && applies(status)) {
-                setHeader(HEADER_NAME, traceId);
+                setHeader(headerName, traceId);
                 added = true;
             }
         }

@@ -58,7 +58,7 @@
       "name": "blocks.error.trace.header.enabled",
       "type": "java.lang.Boolean",
       "defaultValue": true,
-      "description": "Whether to register TraceIdResponseHeaderFilter, which adds the X-Trace-Id response header."
+      "description": "Whether to register TraceIdResponseHeaderFilter, which adds the trace ID response header (X-Trace-Id by default)."
     }
   ]
 }

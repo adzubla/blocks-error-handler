@@ -381,6 +381,9 @@ When tracing is set up as in [Installation](#22-installation):
 The two are configured separately:
 
 ```properties
+# Name of the header. Defaults to X-Trace-Id.
+blocks.error.trace.header.name=Acme-Trace-Id
+
 # Only add the header to error responses (status 400+). Defaults to false.
 blocks.error.trace.header.error-only=true
 
@@ -392,6 +395,8 @@ blocks.error.trace.header.exclude-statuses=401,403
 blocks.error.trace.body.enabled=false
 blocks.error.trace.header.enabled=false
 ```
+
+The rest of this document calls the header `X-Trace-Id`. An invalid name fails startup.
 
 **Sampling.** With both Brave and OpenTelemetry, every request gets a trace ID, including those
 that aren't sampled, so responses carry the ID regardless of the sampling probability. An unsampled

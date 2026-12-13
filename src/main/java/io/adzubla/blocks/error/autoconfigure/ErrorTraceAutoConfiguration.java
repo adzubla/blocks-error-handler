@@ -15,7 +15,8 @@ import org.springframework.context.annotation.Bean;
 
 /**
  * Propagates the Micrometer trace ID into error responses: the {@code traceId} ProblemDetail
- * property ({@link ProblemDetailTraceAdvice}) and the {@code X-Trace-Id} response header
+ * property ({@link ProblemDetailTraceAdvice}) and the trace ID response header,
+ * {@code X-Trace-Id} by default
  * ({@link TraceIdResponseHeaderFilter}).
  *
  * <p>Active only in servlet web applications with Micrometer Tracing on the classpath. Like
