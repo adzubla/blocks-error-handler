@@ -320,6 +320,9 @@ codes:
 blocks.error.data.expose-invalid-value=false
 ```
 
+It is also absent if the JDBC URL sets `logServerErrorDetail=false`, because the PostgreSQL driver then leaves
+the value out of the error. The logs lose it too.
+
 **Foreign keys.** `REFERENTIAL_INTEGRITY_VIOLATION` has a different `detail` for a row that references
 a missing one and for a row that others still reference.
 
