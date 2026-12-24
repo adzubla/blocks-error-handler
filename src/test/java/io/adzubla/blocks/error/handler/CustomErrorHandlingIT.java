@@ -20,6 +20,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
+import java.net.URI;
 import java.util.Locale;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -41,6 +42,7 @@ class CustomErrorHandlingIT {
         mvc.perform(get("/test/custom/closed").header("Accept-Language", "en"))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("ORDER_CLOSED"))
+                .andExpect(jsonPath("$.type").value("urn:problem-type:order-closed"))
                 .andExpect(jsonPath("$.title").value("Order closed"))
                 .andExpect(jsonPath("$.detail").value("Order 1234567 is closed."))
                 .andExpect(jsonPath("$.traceId").isString());
@@ -112,10 +114,12 @@ class CustomErrorHandlingIT {
         @ExceptionHandler(BusinessException.class)
         ResponseEntity<ProblemDetail> handle(BusinessException ex) {
             var locale = LocaleContextHolder.getLocale();
-            var key = "error." + ex.getCode().toLowerCase(Locale.ROOT).replace('_', '-');
+            var name = ex.getCode().toLowerCase(Locale.ROOT).replace('_', '-');
+            var key = "error." + name;
             var detail = messageSource.getMessage(key + ".detail", ex.getArgs(), null, locale);
 
             var problem = ProblemDetail.forStatusAndDetail(ex.getStatus(), detail != null ? detail : ex.getMessage());
+            problem.setType(URI.create("urn:problem-type:" + name));
             problem.setTitle(messageSource.getMessage(key + ".title", null, ex.getStatus().getReasonPhrase(), locale));
             problem.setProperty("code", ex.getCode());
             return ResponseEntity.status(ex.getStatus()).body(problem);

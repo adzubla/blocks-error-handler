@@ -116,21 +116,21 @@ example from the [guide for API consumers](#10-guide-for-api-consumers):
 
 ```properties
 # Defaults to urn:problem-type:, which identifies the problem but can't be opened.
-# Leave it empty to send no type.
+# Leave it empty to omit the library's types.
 blocks.error.problem-type.base-uri=https://api.example.com/problems/
 ```
 
-`ERROR_RESPONSE` has no `type` of its own, and a `type` already set on an exception is kept (see
-[Exceptions with a declared status](#93-exceptions-with-a-declared-status)). Without a `type`, RFC 9457
-reads it as `about:blank`, and `title` is the HTTP status text.
-
-The exception is a `type` that starts with the default base, `urn:problem-type:`. It follows the setting like
-the library's own: the configured base replaces that prefix, so another library's
+A `type` already set on an exception or by your own handler is kept, unless it starts with the default base,
+`urn:problem-type:`. That prefix is replaced by the configured base, so another library's
 `urn:problem-type:idempotency-collision` becomes `https://api.example.com/problems/idempotency-collision`.
 
-An empty base removes every `type` that the library sets or that starts with `urn:problem-type:`, but not the library's own titles, such as
-`Validation failed`. RFC 9457 expects the HTTP status text as the title of `about:blank`, so leave the base
-set unless your clients can't handle `type`.
+`ERROR_RESPONSE` has no `type` of its own (see
+[Exceptions with a declared status](#93-exceptions-with-a-declared-status)). Without a `type`, RFC 9457
+reads it as `about:blank` and expects `title` to be the HTTP status text.
+
+An empty base removes every `type` that the library sets or that starts with `urn:problem-type:`, but not
+the library's own titles, such as `Validation failed`. Leave the base set unless your clients can't handle
+`type`.
 
 Two kinds of error don't use this format: the 401/403 responses written by
 [Spring Security](#5-spring-security), and errors that don't reach an `@ExceptionHandler`, such as an
@@ -158,8 +158,6 @@ the cause of an `HttpMessageNotReadableException`.
 | Anything else, e.g. an empty body                        | `HttpMessageNotReadableException` with any other cause, or none | `MALFORMED_REQUEST_BODY` | 400    | none                                                  |
 | Server-side defect: abstract type with no known subtypes | `InvalidDefinitionException`                                    | `INTERNAL_SERVER_ERROR`  | 500    | none                                                  |
 | Server-side defect: missing injectable value             | `MissingInjectableValueException`                               | `INTERNAL_SERVER_ERROR`  | 500    | none                                                  |
-
-The 500 responses are logged at `ERROR`.
 
 `expectedType` names the type as an OpenAPI schema would, followed by the format in parentheses when there
 is one, never the Java class:
@@ -219,7 +217,7 @@ spring.jackson.deserialization.fail-on-ignored-properties=true
 | `@Validated` on another bean, with `spring.validation.method.adapt-constraint-violations=true` | `MethodValidationException`        | `VALIDATION_FAILED`     | 422    | `errors`     |
 | Constraint on a method's return value                                                          | Any of the last three above        | `INTERNAL_SERVER_ERROR` | 500    | none         |
 
-A return-value violation means the server produced invalid data, so it is logged at `ERROR`.
+A return-value violation is a 500 because the server, not the client, produced the invalid data.
 
 ```json
 {
@@ -331,7 +329,7 @@ a missing one and for a row that others still reference.
 `invalidValue`.
 
 **Everything else is a 500.** Any other data access failure gets the generic 500
-`INTERNAL_SERVER_ERROR` body, with the full exception logged at `ERROR`. That includes:
+`INTERNAL_SERVER_ERROR` body. That includes:
 
 - lock and transient failures, such as `CannotAcquireLockException` and `QueryTimeoutException`
 - connection failures, such as `DataAccessResourceFailureException`
@@ -362,9 +360,8 @@ a missing one and for a row that others still reference.
 Spring MVC errors keep Spring's own status, `title` and `detail`, with two exceptions:
 `MALFORMED_MULTIPART_REQUEST` has the library's status and text, and `PARAMETER_TYPE_MISMATCH` has the
 library's `detail`, which names the expected type as in [JSON errors](#32-json-request-body-errors). The
-last row uses a generic body and is logged at `ERROR` with its stack trace, unless
-[your own code handles the exception](#9-custom-error-handling). You don't need
-`spring.mvc.problemdetails.enabled`, and setting it causes no conflict.
+last row uses a generic body, unless [your own code handles the exception](#9-custom-error-handling). You
+don't need `spring.mvc.problemdetails.enabled`, and setting it causes no conflict.
 
 Upload limits are set with:
 
@@ -432,16 +429,15 @@ Things to be aware of:
   Boot's JSON error body (`status`, `error`, `path`) if it is. To get Problem Details there too, give
   `HttpSecurity` your own `AuthenticationEntryPoint` and `AccessDeniedHandler`; the library doesn't provide
   them.
-- **The trace ID exclusion applies to 401/403 responses**, whoever produced them. A 401/403 answered by an
-  `@ExceptionHandler` has no header but still has `traceId` in its body. See [Trace ID](#4-trace-id) to
-  change the excluded statuses.
+- **A 401/403 answered by an `@ExceptionHandler`** also has no `X-Trace-Id` header, but still has `traceId`
+  in its body. See [Trace ID](#4-trace-id) to change the excluded statuses.
 - **A wrapped Security exception is answered by Security too.** If another exception wraps an
   `AccessDeniedException` or `AuthenticationException`, the library still leaves it to Spring Security,
   which looks for them in the cause chain.
 - **`/error` must be permitted.** Errors that Spring Boot routes through `/error`, such as failures
   raised inside filters, are subject to your Security rules. Anonymous callers get a 401 instead of the
-  real error unless `/error` is permitted, and that 401 does have the `X-Trace-Id` header. Errors this
-  library handles don't use `/error`.
+  real error unless `/error` is permitted. That 401 does have the `X-Trace-Id` header, because it was added
+  for the original error, before Security answered. Errors this library handles don't use `/error`.
 
 ## 6 Disabling or replacing handlers
 
@@ -451,7 +447,7 @@ Each handler can be switched off with a property. All default to `true`:
 |---------------------------------------------|---------------------------------------|--------------------------------------|
 | `blocks.error.enabled`                      | everything, including the trace ID    |                                      |
 | `blocks.error.json.enabled`                 | `JsonExceptionHandler`                | JSON request body errors             |
-| `blocks.error.validation.enabled`           | `ValidationExceptionHandler`          | Spring MVC validation                |
+| `blocks.error.validation.enabled`           | `ValidationExceptionHandler`          | Spring validation exceptions         |
 | `blocks.error.constraint-violation.enabled` | `ConstraintViolationExceptionHandler` | `ConstraintViolationException`       |
 | `blocks.error.data.enabled`                 | `DataExceptionHandler`                | `org.springframework.dao` exceptions |
 | `blocks.error.jpa.enabled`                  | `JpaExceptionHandler`                 | JPA exceptions                       |
@@ -520,11 +516,10 @@ Every handled exception is logged with its cause, so the reason behind a respons
 logging.level.io.adzubla.blocks.error.handler=TRACE
 ```
 
-These traces can include rejected values, even for [sensitive fields](#33-validation-errors), so avoid `TRACE`
-in production. The stack traces logged at `ERROR` can include them too, in exception messages.
+The logs can contain rejected values, even for [sensitive fields](#33-validation-errors):
 
-Some other logs can contain rejected values too, whatever the sensitive fields setting:
-
+- Stack traces can include them in exception messages, at `ERROR` as well as `TRACE`. Avoid `TRACE` in
+  production.
 - `DataExceptionHandler`'s integrity violation logs include the raw database message.
 - `GlobalExceptionHandler`'s `WARN` logs include the exception message, such as the value of a query
   parameter of the wrong type.
@@ -561,10 +556,11 @@ error.resource-not-found.detail=El recurso solicitado no fue encontrado.
 The full list of keys is in `io/adzubla/blocks/error/messages.properties` inside the JAR. In messages that
 take arguments (`{0}`), write a literal apostrophe as `''`.
 
-The text of Spring MVC errors is Spring's own, other than `MALFORMED_MULTIPART_REQUEST` and the `detail` of
-`PARAMETER_TYPE_MISMATCH`. Spring looks it up in your `MessageSource` under
-`problemDetail.title.<exception class>` and `problemDetail.<exception class>`, with the fully qualified class
-name, such as `problemDetail.title.org.springframework.web.HttpRequestMethodNotSupportedException`.
+Most Spring MVC errors use Spring's own text (see
+[Spring MVC and unexpected errors](#35-spring-mvc-and-unexpected-errors)). Spring looks it up in your
+`MessageSource` under `problemDetail.title.<exception class>` and `problemDetail.<exception class>`, with the
+fully qualified class name, such as
+`problemDetail.title.org.springframework.web.HttpRequestMethodNotSupportedException`.
 
 ### 8.2 Locale resolution
 
@@ -611,6 +607,7 @@ class OrderExceptionHandler {
     @ExceptionHandler(OrderClosedException.class)
     ResponseEntity<ProblemDetail> handle(OrderClosedException ex) {
         var problem = ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, "The order is closed.");
+        problem.setType(URI.create("urn:problem-type:order-closed"));
         problem.setTitle("Order closed");
         problem.setProperty("code", "ORDER_CLOSED");
         return ResponseEntity.status(HttpStatus.CONFLICT).body(problem);
@@ -622,6 +619,7 @@ The library adds `traceId` and the `X-Trace-Id` header, and Spring adds `instanc
 
 ```json
 {
+  "type": "urn:problem-type:order-closed",
   "title": "Order closed",
   "status": 409,
   "detail": "The order is closed.",
@@ -631,15 +629,9 @@ The library adds `traceId` and the `X-Trace-Id` header, and Spring adds `instanc
 }
 ```
 
-Without `setTitle`, `title` is the HTTP status text, such as `Conflict`.
-
-The library sets `type` only for its own codes. With a `title` of your own, give your code a `type` too, as
-RFC 9457 expects, for example with the same base URI as the library's
-(see [Response format](#31-response-format)):
-
-```java
-problem.setType(URI.create("https://api.example.com/problems/order-closed"));
-```
+The library sets `type` only for its own codes, so when you give a code of your own a `title`, set its `type`
+too. Start it with `urn:problem-type:` to follow the configured [base URI](#31-response-format). Without `setTitle`, `title` is
+the HTTP status text, such as `Conflict`, and no `type` is needed.
 
 ### 9.2 Handling many exceptions with a base class
 
@@ -686,11 +678,13 @@ class BusinessExceptionHandler {
     @ExceptionHandler(BusinessException.class)
     ResponseEntity<ProblemDetail> handle(BusinessException ex) {
         var locale = LocaleContextHolder.getLocale();
-        var key = "error." + ex.getCode().toLowerCase(Locale.ROOT).replace('_', '-');
+        var name = ex.getCode().toLowerCase(Locale.ROOT).replace('_', '-');
+        var key = "error." + name;
         // Not ex.getMessage() as the default: with arguments, it would lose its apostrophes to MessageFormat.
         var detail = messageSource.getMessage(key + ".detail", ex.getArgs(), null, locale);
 
         var problem = ProblemDetail.forStatusAndDetail(ex.getStatus(), detail != null ? detail : ex.getMessage());
+        problem.setType(URI.create("urn:problem-type:" + name));
         problem.setTitle(messageSource.getMessage(key + ".title", null, ex.getStatus().getReasonPhrase(), locale));
         problem.setProperty("code", ex.getCode());
         return ResponseEntity.status(ex.getStatus()).body(problem);
@@ -719,18 +713,15 @@ These become Problem Details bodies with their declared status and, unless they 
 
 - `ResponseStatusException`
 - `ErrorResponseException` and its subclasses, and any other exception that implements `ErrorResponse`. Its
-  status, headers and body are kept: a `code` or `type` you set on the body is kept too (except a `type`
-  starting with `urn:problem-type:`, which follows the [base URI](#31-response-format)), and only a body
-  without a `code` gets `ERROR_RESPONSE`. Title and detail are resolved from your message bundle through
-  the exception's message codes, as Spring does.
+  status, headers and body are kept, including a `code` or [`type`](#31-response-format) set on the body.
+  Title and detail are resolved from your message bundle through the exception's message codes, as Spring
+  does.
 - exceptions annotated with `@ResponseStatus`, directly or on a superclass, even when another exception
   wraps them. The annotation's `reason` becomes `detail`, and is resolved as a message code if one matches.
 
-Because the `code` is kept, another library can give its errors stable codes without depending on this
-one: its exceptions only need to be `ErrorResponseException`s with a `code` on their body. Such an
-exception is logged by its status: `WARN` for 4xx, and `ERROR` with the stack trace for 5xx. Give it a
-`type` too when it has a `title` of its own, as described in [Handling a single exception](#91-handling-a-single-exception).
-A library should start it with `urn:problem-type:`, so that it follows the application's base URI:
+This lets another library give its errors stable codes without depending on this one: its exceptions only
+need to be `ErrorResponseException`s with a `code` on their body, and a `type` when they have a `title` of
+their own, as in [Handling a single exception](#91-handling-a-single-exception):
 
 ```java
 public class OrderLockedException extends ErrorResponseException {
@@ -738,7 +729,7 @@ public class OrderLockedException extends ErrorResponseException {
         // Detail from error.order-locked.detail; the title comes from getTitleMessageCode().
         super(HttpStatus.CONFLICT, ProblemDetail.forStatus(HttpStatus.CONFLICT), null,
                 "error.order-locked.detail", new Object[]{orderId});
-        getBody().setType(URI.create("https://api.example.com/problems/order-locked"));
+        getBody().setType(URI.create("urn:problem-type:order-locked"));
         getBody().setProperty("code", "ORDER_LOCKED");
         getHeaders().set(HttpHeaders.RETRY_AFTER, "5");
     }
